@@ -260,3 +260,149 @@ export function deriveProjectPatch(project, userText, masterText = "") {
   return patch;
 }
 
+export function newId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function normalizeMessage(message, index = 0) {
+  const role = message?.role === "assistant" || message?.role === "master" ? "master" : "fellow";
+  const text =
+    typeof message?.text === "string"
+      ? message.text
+      : typeof message?.content === "string"
+        ? message.content
+        : "";
+  return {
+    id: message?.id || `m-legacy-${index}`,
+    role,
+    text,
+    error: Boolean(message?.error),
+    streaming: false,
+  };
+}
+
+export function normalizeProject(project = {}) {
+  const base = emptyDetails();
+  const messages = Array.isArray(project.messages)
+    ? project.messages.map(normalizeMessage).filter((message) => message.text.trim() || message.error)
+    : [];
+  return {
+    ...base,
+    ...project,
+    id: project.id || newId("p"),
+    title: project.title || "New project",
+    objective: project.objective || "Define the problem with the master consultant.",
+    status: project.status || "Draft",
+    owner: project.owner || "You",
+    parentId: project.parentId || null,
+    stage: project.stage || base.stage,
+    completion: Number.isFinite(project.completion) ? project.completion : 0,
+    milestones: project.milestones || base.milestones,
+    nextTodos: project.nextTodos || base.nextTodos,
+    stakeholders: project.stakeholders || base.stakeholders,
+    sections: project.sections || base.sections,
+    messages: messages.length ? messages : makeOpenerMessages().map(normalizeMessage),
+  };
+}
+
+/** Promote a Draft parent to Active when any descendant is Active. Other statuses stay as stored. */
+export function rollupStatuses(projects) {
+  const list = projects || [];
+  const childrenByParent = new Map();
+  const byId = new Map();
+  for (const project of list) {
+    byId.set(project.id, project);
+    const key = project.parentId || "";
+    const bucket = childrenByParent.get(key);
+    if (bucket) bucket.push(project.id);
+    else childrenByParent.set(key, [project.id]);
+  }
+
+  const memo = new Map();
+  function subtreeActive(id, trail) {
+    if (memo.has(id)) return memo.get(id);
+    if (trail.has(id)) return false;
+    const project = byId.get(id);
+    if (!project) return false;
+    if (project.status === "Active") {
+      memo.set(id, true);
+      return true;
+    }
+    trail.add(id);
+    const children = childrenByParent.get(id) || [];
+    const active = children.some((childId) => subtreeActive(childId, trail));
+    trail.delete(id);
+    memo.set(id, active);
+    return active;
+  }
+
+  return list.map((project) => {
+    if (project.status !== "Draft") return project;
+    if (!subtreeActive(project.id, new Set())) return project;
+    return { ...project, status: "Active" };
+  });
+}
+
+export function childrenOf(projects, parentId) {
+  return (projects || []).filter((project) => project.parentId === parentId);
+}
+
+export function ancestorProjects(project, projects) {
+  const chain = [];
+  const seen = new Set();
+  let current = project;
+  while (current?.parentId && !seen.has(current.parentId)) {
+    seen.add(current.parentId);
+    const parent = (projects || []).find((item) => item.id === current.parentId);
+    if (!parent) break;
+    chain.push(parent);
+    current = parent;
+  }
+  return chain.reverse();
+}
+
+export function projectLabel(project, projects) {
+  return [...ancestorProjects(project, projects), project].map((item) => item.title).join(" / ");
+}
+
+export function globalMasterPrompt() {
+  return [
+    "You are the Master Consultant inside Vinverse, a Collective Intelligence platform for Intelligence Fellows.",
+    "Help one person think a problem through. Listen first, then ask one or two sharp clarifying questions.",
+    "Stay concrete. Write concise markdown: short paragraphs, and lists when they help.",
+    `The user already sees this greeting from you, so do not repeat it: "${OPENER}"`,
+  ].join("\n");
+}
+
+export function projectMasterPrompt(project, { parent, children } = {}) {
+  const lines = [
+    globalMasterPrompt(),
+    "",
+    "This conversation is scoped to a single project. Talk about this project, its parent, and its sub-projects.",
+    "The context below is what the workspace currently shows. Do not invent a different title, status, or sub-project list.",
+    `Project id: ${project.id}`,
+    `Title: ${project.title}`,
+    `Objective: ${project.objective || ""}`,
+    `Status: ${project.status || "Draft"}`,
+    `Stage: ${project.stage || "Discovery"}`,
+  ];
+  if (parent) {
+    lines.push(
+      `Parent project: ${parent.title} (id: ${parent.id}), status ${parent.status || "Draft"}, objective: ${parent.objective || ""}`
+    );
+  } else {
+    lines.push("Parent project: none");
+  }
+  if (children?.length) {
+    lines.push("Sub-projects:");
+    for (const child of children) {
+      lines.push(
+        `- ${child.title} (id: ${child.id}), status ${child.status || "Draft"}, objective: ${child.objective || ""}`
+      );
+    }
+  } else {
+    lines.push("Sub-projects: none");
+  }
+  return lines.join("\n");
+}
+

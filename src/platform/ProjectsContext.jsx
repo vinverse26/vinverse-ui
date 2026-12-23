@@ -1,19 +1,51 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { createProject, inviteFellow, sendMasterMessage } from "../api/platform.js";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { inviteFellow } from "../api/platform.js";
+import { streamMasterReply, toGatewayMessages } from "../api/llm.js";
+import { useAuth } from "../auth/AuthContext.jsx";
 import {
+  childrenOf,
   deriveProjectPatch,
   emptyDetails,
+  globalMasterPrompt,
   makeOpenerMessages,
+  newId,
+  normalizeMessage,
+  normalizeProject,
+  projectMasterPrompt,
+  rollupStatuses,
   starterProjects,
 } from "./projectModel.js";
-import { useAuth } from "../auth/AuthContext.jsx";
+import { loadPlatformState, savePlatformState } from "./storage.js";
 
 const ProjectsContext = createContext(null);
 
+function loadInitialState() {
+  const saved = loadPlatformState();
+  if (!saved) {
+    return {
+      projects: rollupStatuses(starterProjects.map(normalizeProject)),
+      globalMessages: makeOpenerMessages().map(normalizeMessage),
+    };
+  }
+  return {
+    projects: rollupStatuses((saved.projects || []).map(normalizeProject)),
+    globalMessages: saved.globalMessages?.length
+      ? saved.globalMessages.map(normalizeMessage).filter((message) => message.text.trim() || message.error)
+      : makeOpenerMessages().map(normalizeMessage),
+  };
+}
+
+function consultantError(err) {
+  const detail = err?.message || "Unknown gateway error.";
+  if (detail.startsWith("The Master Consultant could not reply")) return detail;
+  return `The Master Consultant could not reply. ${detail}`;
+}
+
 export function ProjectsProvider({ children }) {
   const { user } = useAuth();
-  const [projects, setProjects] = useState(starterProjects);
-  const [globalMessages, setGlobalMessages] = useState(makeOpenerMessages);
+  const [initial] = useState(loadInitialState);
+  const [projects, setProjects] = useState(initial.projects);
+  const [globalMessages, setGlobalMessages] = useState(initial.globalMessages);
   const [draft, setDraft] = useState("");
   const [editDraft, setEditDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -22,33 +54,66 @@ export function ProjectsProvider({ children }) {
   const [attachExistingId, setAttachExistingId] = useState("");
   const [livePanelOpen, setLivePanelOpen] = useState(true);
 
-  const updateProject = useCallback((id, updater) => {
-    setProjects((list) =>
-      list.map((p) => {
-        if (p.id !== id) return p;
-        return typeof updater === "function" ? updater(p) : { ...p, ...updater };
-      })
-    );
+  useEffect(() => {
+    savePlatformState({ projects, globalMessages });
+  }, [projects, globalMessages]);
+
+  const commitProjects = useCallback((updater) => {
+    setProjects((list) => {
+      const next = typeof updater === "function" ? updater(list) : updater;
+      return rollupStatuses(next);
+    });
   }, []);
+
+  const updateProject = useCallback(
+    (id, updater) => {
+      commitProjects((list) =>
+        list.map((project) => {
+          if (project.id !== id) return project;
+          return typeof updater === "function" ? updater(project) : { ...project, ...updater };
+        })
+      );
+    },
+    [commitProjects]
+  );
 
   async function sendGlobal() {
     const text = draft.trim();
     if (!text || sending) return;
+    const userMessage = { id: newId("m"), role: "fellow", text };
+    const assistantId = newId("m");
+    const history = [...globalMessages, userMessage];
     setSending(true);
     setDraft("");
-    const history = globalMessages;
-    setGlobalMessages((m) => [...m, { role: "fellow", text }]);
+    setGlobalMessages((messages) => [
+      ...messages,
+      userMessage,
+      { id: assistantId, role: "master", text: "", streaming: true },
+    ]);
     try {
-      const reply = await sendMasterMessage({ projectId: null, message: text, history });
-      setGlobalMessages((m) => [...m, { role: "master", text: reply }]);
-    } catch {
-      setGlobalMessages((m) => [
-        ...m,
-        {
-          role: "master",
-          text: "Understood. Capture the problem in one sentence, who is affected, and what good looks like.",
+      const reply = await streamMasterReply({
+        system: globalMasterPrompt(),
+        messages: toGatewayMessages(history),
+        onText: (next) => {
+          setGlobalMessages((messages) =>
+            messages.map((message) =>
+              message.id === assistantId ? { ...message, text: next, streaming: true } : message
+            )
+          );
         },
-      ]);
+      });
+      setGlobalMessages((messages) =>
+        messages.map((message) =>
+          message.id === assistantId ? { ...message, text: reply, streaming: false, error: false } : message
+        )
+      );
+    } catch (err) {
+      const message = consultantError(err);
+      setGlobalMessages((messages) =>
+        messages.map((item) =>
+          item.id === assistantId ? { id: assistantId, role: "master", text: message, streaming: false, error: true } : item
+        )
+      );
     } finally {
       setSending(false);
     }
@@ -57,89 +122,104 @@ export function ProjectsProvider({ children }) {
   async function sendProjectEdit(projectId) {
     const text = editDraft.trim();
     if (!text || sending || !projectId) return;
+    const project = projects.find((item) => item.id === projectId);
+    if (!project) return;
+    const userMessage = { id: newId("m"), role: "fellow", text };
+    const assistantId = newId("m");
+    const history = [...(project.messages || []), userMessage];
+    const parent = project.parentId ? projects.find((item) => item.id === project.parentId) || null : null;
+    const children = childrenOf(projects, project.id);
     setSending(true);
     setEditDraft("");
-    const project = projects.find((p) => p.id === projectId);
-    if (!project) {
-      setSending(false);
-      return;
-    }
-    const history = project.messages || makeOpenerMessages();
-    updateProject(projectId, { messages: [...history, { role: "fellow", text }] });
+    updateProject(projectId, (current) => ({
+      ...current,
+      messages: [
+        ...(current.messages || []),
+        userMessage,
+        { id: assistantId, role: "master", text: "", streaming: true },
+      ],
+    }));
     try {
-      const reply = await sendMasterMessage({ projectId, message: text, history });
-      updateProject(projectId, (p) => {
-        const messages = [...(p.messages || []), { role: "master", text: reply }];
-        const patch = deriveProjectPatch(p, text, reply);
-        return { ...p, ...patch, messages };
+      const reply = await streamMasterReply({
+        projectId,
+        system: projectMasterPrompt(project, { parent, children }),
+        messages: toGatewayMessages(history),
+        onText: (next) => {
+          updateProject(projectId, (current) => ({
+            ...current,
+            messages: (current.messages || []).map((message) =>
+              message.id === assistantId ? { ...message, text: next, streaming: true } : message
+            ),
+          }));
+        },
       });
-    } catch {
-      updateProject(projectId, (p) => ({
-        ...p,
-        messages: [
-          ...(p.messages || []),
-          {
-            role: "master",
-            text: "Noted. Keep going - I will refine the project name and details as we talk.",
-          },
-        ],
+      updateProject(projectId, (current) => {
+        const messages = (current.messages || []).map((message) =>
+          message.id === assistantId ? { ...message, text: reply, streaming: false, error: false } : message
+        );
+        const patch = deriveProjectPatch(current, text, reply);
+        return { ...current, ...patch, messages };
+      });
+    } catch (err) {
+      const message = consultantError(err);
+      updateProject(projectId, (current) => ({
+        ...current,
+        messages: (current.messages || []).map((item) =>
+          item.id === assistantId ? { id: assistantId, role: "master", text: message, streaming: false, error: true } : item
+        ),
       }));
     } finally {
       setSending(false);
     }
   }
 
-  async function handleCreateProject() {
-    const next = await createProject({
-      title: "New project",
-      objective: "Define the problem with the master consultant.",
-      owner: user?.name || "You",
-    });
-    const full = {
+  function handleCreateProject({ parentId = null, title = "" } = {}) {
+    const name = title.trim();
+    const full = normalizeProject({
       ...emptyDetails(),
-      ...next,
-      title: next.title || "New project",
-      status: next.status || "Draft",
-      owner: next.owner || user?.name || "You",
+      id: newId("p"),
+      title: name || "New project",
+      objective: "Define the problem with the master consultant.",
+      status: "Draft",
+      owner: user?.name || "You",
+      parentId: parentId || null,
       messages: makeOpenerMessages(),
       saved: false,
-    };
-    setProjects((list) => [full, ...list]);
+    });
+    commitProjects((list) => [full, ...list]);
     setEditDraft("");
     setLivePanelOpen(true);
     return full.id;
   }
 
   function handleSaveProject(projectId) {
-    updateProject(projectId, (p) => ({
-      ...p,
+    updateProject(projectId, (project) => ({
+      ...project,
       saved: true,
-      status: p.status === "Draft" ? "Active" : p.status,
+      status: project.status === "Draft" ? "Active" : project.status,
     }));
   }
 
-  async function handleAttachToProject(newName = "") {
+  function handleAttachToProject(newName = "") {
+    const transcript = globalMessages.map((message) => ({ ...message, streaming: false }));
+    const fellow = [...transcript].reverse().find((message) => message.role === "fellow" && !message.error);
+    const master = [...transcript].reverse().find((message) => message.role === "master" && !message.error);
     if (attachTarget === "new") {
-      const id = await handleCreateProject();
-      updateProject(id, { messages: [...globalMessages] });
-      const fellow = [...globalMessages].reverse().find((m) => m.role === "fellow");
-      const master = [...globalMessages].reverse().find((m) => m.role === "master");
-      if (fellow) {
-        updateProject(id, (p) => ({
-          ...p,
-          ...deriveProjectPatch(p, fellow.text, master?.text || ""),
-        }));
-      }
-      const name = newName.trim();
-      if (name) updateProject(id, { title: name });
+      const id = handleCreateProject({ title: newName });
+      updateProject(id, (project) => ({
+        ...project,
+        ...(fellow ? deriveProjectPatch(project, fellow.text, master?.text || "") : {}),
+        ...(newName.trim() ? { title: newName.trim() } : {}),
+        messages: transcript.length ? transcript : project.messages,
+      }));
       setAttachOpen(false);
       return { id, mode: "edit" };
     }
     const id = attachExistingId;
     if (!id) return null;
-    updateProject(id, (p) => ({
-      ...p,
-      messages: [...(p.messages || []), ...globalMessages],
+    updateProject(id, (project) => ({
+      ...project,
+      messages: [...(project.messages || []), ...transcript],
     }));
     setAttachOpen(false);
     return { id, mode: "edit" };
@@ -173,7 +253,7 @@ export function ProjectsProvider({ children }) {
       handleSaveProject,
       handleAttachToProject,
       invite,
-      getProject: (id) => projects.find((p) => p.id === id) || null,
+      getProject: (id) => projects.find((project) => project.id === id) || null,
     }),
     [
       projects,
@@ -186,6 +266,7 @@ export function ProjectsProvider({ children }) {
       attachExistingId,
       livePanelOpen,
       updateProject,
+      user,
     ]
   );
 

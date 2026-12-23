@@ -1,28 +1,30 @@
 import { api } from "./client.js";
+import { streamMasterReply, toGatewayMessages } from "./llm.js";
+import { globalMasterPrompt } from "../platform/projectModel.js";
 
-export async function sendMasterMessage({ projectId, message, history }) {
-  const remote = await api.request("/orchestrator/chat", {
-    method: "POST",
-    body: JSON.stringify({ projectId, message, history }),
+/**
+ * Non-streaming wrapper. The platform chat calls streamMasterReply directly
+ * so tokens can render as they arrive. This still talks to the gateway and
+ * does not substitute a canned reply.
+ */
+export async function sendMasterMessage({ projectId, message, history, system }) {
+  const messages = toGatewayMessages([...(history || []), { role: "fellow", text: message }]);
+  return streamMasterReply({
+    projectId,
+    system: system || globalMasterPrompt(),
+    messages,
   });
-  if (remote?.reply) return remote.reply;
-  return "Understood. I will treat that as working context. Confirm: is the immediate output a meeting brief, a project charter, or a decision memo? Once you confirm, I will structure the workspace and suggest Fellow expertise to invite.";
 }
 
-export async function createProject(payload) {
-  const remote = await api.request("/projects", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  return (
-    remote || {
-      id: "p-" + Date.now(),
-      title: payload.title || "New project",
-      objective: payload.objective || "Define the problem with the master consultant.",
-      status: "Draft",
-      owner: payload.owner || "You",
-    }
-  );
+export function createProject(payload = {}) {
+  return {
+    id: payload.id || `p-${Date.now().toString(36)}`,
+    title: payload.title?.trim() || "New project",
+    objective: payload.objective?.trim() || "Define the problem with the master consultant.",
+    status: payload.status || "Draft",
+    owner: payload.owner || "You",
+    parentId: payload.parentId || null,
+  };
 }
 
 export async function inviteFellow(payload) {
