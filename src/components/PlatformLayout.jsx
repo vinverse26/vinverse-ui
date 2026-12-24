@@ -1,6 +1,7 @@
 ﻿import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { ProjectsProvider } from "../platform/ProjectsContext.jsx";
+import SettingsButton from "./SettingsButton.jsx";
 
 const links = [
   ["chat", "Master consultant"],
@@ -26,6 +27,7 @@ function Shell() {
         </div>
         <div className="app-user">
           <span>{user?.name || user?.email}</span>
+          <SettingsButton />
           <button
             className="btn ghost"
             type="button"

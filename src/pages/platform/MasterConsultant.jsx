@@ -1,6 +1,7 @@
 ﻿import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ChatPanel from "../../platform/ChatPanel.jsx";
+import { projectLabel } from "../../platform/projectModel.js";
 import { useProjects } from "../../platform/ProjectsContext.jsx";
 
 export default function MasterConsultant() {
@@ -12,6 +13,7 @@ export default function MasterConsultant() {
     setDraft,
     sending,
     sendGlobal,
+    addLoosePhotos,
     attachOpen,
     setAttachOpen,
     attachTarget,
@@ -88,7 +90,7 @@ export default function MasterConsultant() {
                 <option value="">Select...</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.title}
+                    {projectLabel(p, projects)}
                   </option>
                 ))}
               </select>
@@ -110,6 +112,7 @@ export default function MasterConsultant() {
         setDraft={setDraft}
         onSend={sendGlobal}
         sending={sending}
+        onUploadPhotos={addLoosePhotos}
       />
     </div>
   );

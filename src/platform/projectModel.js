@@ -260,3 +260,177 @@ export function deriveProjectPatch(project, userText, masterText = "") {
   return patch;
 }
 
+export function newId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Bidder routes accept VV-1042. New projects use that shape. */
+export function newProjectId() {
+  return `VV-${Date.now()}`;
+}
+
+export function normalizeMessage(message, index = 0) {
+  const role = message?.role === "assistant" || message?.role === "master" ? "master" : "fellow";
+  const text =
+    typeof message?.text === "string"
+      ? message.text
+      : typeof message?.content === "string"
+        ? message.content
+        : "";
+  return {
+    id: message?.id || `m-legacy-${index}`,
+    role,
+    text,
+    error: Boolean(message?.error),
+    streaming: false,
+    choices: Array.isArray(message?.choices) ? message.choices : [],
+    asksForPhotos: Boolean(message?.asksForPhotos),
+  };
+}
+
+export function normalizeProject(project = {}) {
+  const base = emptyDetails();
+  const messages = Array.isArray(project.messages)
+    ? project.messages.map(normalizeMessage).filter((message) => message.text.trim() || message.error)
+    : [];
+  return {
+    ...base,
+    ...project,
+    id: project.id || newId("p"),
+    title: project.title || "New project",
+    objective: project.objective || "Define the problem with the master consultant.",
+    status: project.status || "Draft",
+    owner: project.owner || "You",
+    parentId: project.parentId || null,
+    stage: project.stage || base.stage,
+    completion: Number.isFinite(project.completion) ? project.completion : 0,
+    milestones: project.milestones || base.milestones,
+    nextTodos: project.nextTodos || base.nextTodos,
+    stakeholders: project.stakeholders || base.stakeholders,
+    sections: project.sections || base.sections,
+    messages: messages.length ? messages : makeOpenerMessages().map(normalizeMessage),
+    context: {
+      summary: project.context?.summary || "",
+      delivery:
+        project.context?.delivery === "diy" || project.context?.delivery === "hire"
+          ? project.context.delivery
+          : project.context?.approach === "DIY"
+            ? "diy"
+            : project.context?.approach === "Hire"
+              ? "hire"
+              : "",
+      address: project.context?.address || "",
+      scope: project.context?.scope === "entire" || project.context?.scope === "partial" ? project.context.scope : "",
+      service: project.context?.service || "",
+      notes: Array.isArray(project.context?.notes) ? project.context.notes : [],
+    },
+    photos: Array.isArray(project.photos) ? project.photos : [],
+    outreach: project.outreach || null,
+  };
+}
+
+/** Promote a Draft parent to Active when any descendant is Active. Other statuses stay as stored. */
+export function rollupStatuses(projects) {
+  const list = projects || [];
+  const childrenByParent = new Map();
+  const byId = new Map();
+  for (const project of list) {
+    byId.set(project.id, project);
+    const key = project.parentId || "";
+    const bucket = childrenByParent.get(key);
+    if (bucket) bucket.push(project.id);
+    else childrenByParent.set(key, [project.id]);
+  }
+
+  const memo = new Map();
+  function subtreeActive(id, trail) {
+    if (memo.has(id)) return memo.get(id);
+    if (trail.has(id)) return false;
+    const project = byId.get(id);
+    if (!project) return false;
+    if (project.status === "Active") {
+      memo.set(id, true);
+      return true;
+    }
+    trail.add(id);
+    const children = childrenByParent.get(id) || [];
+    const active = children.some((childId) => subtreeActive(childId, trail));
+    trail.delete(id);
+    memo.set(id, active);
+    return active;
+  }
+
+  return list.map((project) => {
+    if (project.status !== "Draft") return project;
+    if (!subtreeActive(project.id, new Set())) return project;
+    return { ...project, status: "Active" };
+  });
+}
+
+export function childrenOf(projects, parentId) {
+  return (projects || []).filter((project) => project.parentId === parentId);
+}
+
+export function ancestorProjects(project, projects) {
+  const chain = [];
+  const seen = new Set();
+  let current = project;
+  while (current?.parentId && !seen.has(current.parentId)) {
+    seen.add(current.parentId);
+    const parent = (projects || []).find((item) => item.id === current.parentId);
+    if (!parent) break;
+    chain.push(parent);
+    current = parent;
+  }
+  return chain.reverse();
+}
+
+export function projectLabel(project, projects) {
+  return [...ancestorProjects(project, projects), project].map((item) => item.title).join(" / ");
+}
+
+export function globalMasterPrompt(extra = "") {
+  return [
+    "You are the Master Consultant inside Vinverse, a Collective Intelligence platform for Intelligence Fellows.",
+    "Be terse. Short sentences. No preamble. One question at a time.",
+    "When you ask the user to pick among a few options, end with a markdown bullet list of 2 to 5 short options.",
+    "When you need a photo of a specific part of the house, ask for that photo in one sentence.",
+    `The user already sees this greeting from you, so do not repeat it: "${OPENER}"`,
+    extra,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function projectMasterPrompt(project, { parent, children, extra = "" } = {}) {
+  const lines = [
+    globalMasterPrompt(extra),
+    "",
+    "This conversation is scoped to a single project. Talk about this project, its parent, and its sub-projects.",
+    "The context below is what the workspace currently shows. Do not invent a different title, status, or sub-project list.",
+    `Project id: ${project.id}`,
+    `Title: ${project.title}`,
+    `Objective: ${project.objective || ""}`,
+    `Status: ${project.status || "Draft"}`,
+    `Stage: ${project.stage || "Discovery"}`,
+  ];
+  if (parent) {
+    lines.push(
+      `Parent project: ${parent.title} (id: ${parent.id}), status ${parent.status || "Draft"}, objective: ${parent.objective || ""}`
+    );
+  } else {
+    lines.push("Parent project: none");
+  }
+  if (children?.length) {
+    lines.push("Sub-projects:");
+    for (const child of children) {
+      lines.push(
+        `- ${child.title} (id: ${child.id}), status ${child.status || "Draft"}, objective: ${child.objective || ""}`
+      );
+    }
+  } else {
+    lines.push("Sub-projects: none");
+  }
+  return lines.join("\n");
+}
+
