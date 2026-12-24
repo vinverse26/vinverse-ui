@@ -1,7 +1,17 @@
 import { useEffect, useRef } from "react";
 import MarkdownMessage from "./MarkdownMessage.jsx";
 
-export default function ChatPanel({ messages, draft, setDraft, onSend, sending, header, footer, compact }) {
+export default function ChatPanel({
+  messages,
+  draft,
+  setDraft,
+  onSend,
+  sending,
+  header,
+  footer,
+  compact,
+  onUploadPhotos,
+}) {
   const logRef = useRef(null);
 
   useEffect(() => {
@@ -20,17 +30,49 @@ export default function ChatPanel({ messages, draft, setDraft, onSend, sending, 
     <div className={compact ? "chat chat-compact" : "chat"}>
       {header || null}
       <div className="chat-log" ref={logRef} aria-live="polite" aria-busy={sending ? "true" : "false"}>
-        {messages.map((message, index) => (
-          <div
-            key={message.id || index}
-            className={`bubble ${message.role}${message.error ? " error" : ""}${message.streaming ? " streaming" : ""}`}
-          >
-            <small>
-              {message.error ? "Not delivered" : message.role === "master" ? "Master consultant" : "You"}
-            </small>
-            <MessageBody message={message} />
-          </div>
-        ))}
+        {messages.map((message, index) => {
+          const isLast = index === messages.length - 1;
+          return (
+            <div
+              key={message.id || index}
+              className={`bubble ${message.role}${message.error ? " error" : ""}${message.streaming ? " streaming" : ""}`}
+            >
+              <small>
+                {message.error ? "Not delivered" : message.role === "master" ? "Master consultant" : "You"}
+              </small>
+              <MessageBody message={message} />
+              {message.role === "master" && !message.error && !message.streaming && message.choices?.length ? (
+                <div className="choice-row">
+                  {message.choices.map((choice, choiceIndex) => (
+                    <button
+                      key={`${choice.value}-${choiceIndex}`}
+                      type="button"
+                      className="choice-btn"
+                      disabled={sending}
+                      onClick={() => onSend(choice.value)}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {isLast && message.asksForPhotos && !message.streaming && !message.error && onUploadPhotos ? (
+                <label className="btn ghost photo-upload">
+                  Upload photos
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(event) => {
+                      onUploadPhotos(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
       <div className="chat-input">
         <textarea
@@ -40,7 +82,7 @@ export default function ChatPanel({ messages, draft, setDraft, onSend, sending, 
           placeholder="Describe the problem, a client meeting, or the outcome you need..."
           disabled={sending}
         />
-        <button className="btn" type="button" onClick={onSend} disabled={sending || !draft.trim()}>
+        <button className="btn" type="button" onClick={() => onSend()} disabled={sending || !draft.trim()}>
           {sending ? "..." : "Send"}
         </button>
       </div>

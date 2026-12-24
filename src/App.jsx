@@ -19,6 +19,7 @@ import ProjectsList from "./pages/platform/ProjectsList.jsx";
 import ProjectPage from "./pages/platform/ProjectPage.jsx";
 import Fellows from "./pages/platform/Fellows.jsx";
 import Profile from "./pages/platform/Profile.jsx";
+import UsageBar from "./components/UsageBar.jsx";
 
 export default function App() {
   const { pathname } = useLocation();
@@ -58,6 +59,7 @@ export default function App() {
         </Routes>
       </main>
       {appMode ? null : <Footer />}
+      <UsageBar />
     </div>
   );
 }

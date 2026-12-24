@@ -1,3 +1,5 @@
+import { choicesFromPayload, normalizeChoices } from "../platform/choices.js";
+import { usageFromGatewayMessage } from "../platform/usage.js";
 import {
   applyStreamEvent,
   createSseParser,
@@ -106,7 +108,7 @@ export async function streamMasterReply({ messages, system, projectId, onText })
     const text = textFromMessage(payload);
     if (!text.trim()) throw new LlmError("The gateway returned an empty reply.");
     onText?.(text);
-    return text;
+    return replyResult(text, payload);
   }
 
   if (!response.body) {
@@ -157,7 +159,17 @@ export async function streamMasterReply({ messages, system, projectId, onText })
   await drain();
   if (!state.text.trim()) throw new LlmError("The gateway returned an empty reply.");
   onText?.(state.text);
-  return state.text;
+  return replyResult(state.text, state.message, state.choices);
+}
+
+function replyResult(text, message, streamedChoices) {
+  const structured = choicesFromPayload(message);
+  const fromEvent = normalizeChoices(streamedChoices);
+  return {
+    text,
+    choices: structured.length ? structured : fromEvent,
+    usage: usageFromGatewayMessage(message),
+  };
 }
 
 async function readHttpError(response) {

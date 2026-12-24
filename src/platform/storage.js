@@ -1,20 +1,22 @@
 /**
  * Platform persistence seam.
  *
- * Phase 1 stores projects and the global Master Consultant chat in
- * localStorage. Pages talk to ProjectsContext, and that context is the only
- * caller of this module. A later database or API can replace these two
- * functions without rewriting the pages, as long as it keeps this shape:
+ * Phase 1 stores everything for the signed-in workspace in localStorage
+ * under vinverse.platform.v1:
+ *   projects, globalMessages, usage, preferences
  *
- * {
- *   projects: Project[],
- *   globalMessages: ChatMessage[],
- * }
+ * Theme is separate (vinverse.theme) so the public site can apply it
+ * before this record exists. savePlatformState merges, so a caller can
+ * update usage without rewriting projects.
  *
  * loadPlatformState returns null when nothing has been stored yet.
  */
 
+import { emptyPreferences } from "./contextMemory.js";
+import { emptyUsage } from "./usage.js";
+
 export const PLATFORM_STORAGE_KEY = "vinverse.platform.v1";
+export const THEME_STORAGE_KEY = "vinverse.theme";
 
 export function loadPlatformState() {
   if (typeof localStorage === "undefined") return null;
@@ -26,23 +28,32 @@ export function loadPlatformState() {
     return {
       projects: Array.isArray(data.projects) ? data.projects : [],
       globalMessages: Array.isArray(data.globalMessages) ? data.globalMessages : [],
+      usage: { ...emptyUsage(), ...(data.usage || {}) },
+      preferences: { ...emptyPreferences(), ...(data.preferences || {}) },
     };
   } catch {
     return null;
   }
 }
 
-export function savePlatformState(state) {
+export function savePlatformState(partial) {
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(
-      PLATFORM_STORAGE_KEY,
-      JSON.stringify({
-        version: 1,
-        projects: state.projects || [],
-        globalMessages: state.globalMessages || [],
-      })
-    );
+    const current = loadPlatformState() || {
+      projects: [],
+      globalMessages: [],
+      usage: emptyUsage(),
+      preferences: emptyPreferences(),
+    };
+    const next = {
+      version: 1,
+      projects: partial.projects ?? current.projects,
+      globalMessages: partial.globalMessages ?? current.globalMessages,
+      usage: partial.usage ?? current.usage,
+      preferences: partial.preferences ?? current.preferences,
+    };
+    localStorage.setItem(PLATFORM_STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new Event("vinverse-platform"));
   } catch {
     // A full or blocked store should not break the session in memory.
   }

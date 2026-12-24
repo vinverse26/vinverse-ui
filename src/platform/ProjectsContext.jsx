@@ -15,6 +15,10 @@ import {
   rollupStatuses,
   starterProjects,
 } from "./projectModel.js";
+import { useAppState } from "./AppState.jsx";
+import { compressImage } from "./photos.js";
+import { choicesFromText } from "./choices.js";
+import { contextBlock, mergeMemory, learnFromText, messageAsksForPhotos } from "./contextMemory.js";
 import { loadPlatformState, savePlatformState } from "./storage.js";
 
 const ProjectsContext = createContext(null);
@@ -41,8 +45,19 @@ function consultantError(err) {
   return `The Master Consultant could not reply. ${detail}`;
 }
 
+function finishReply(result) {
+  const choices = result.choices?.length ? result.choices : choicesFromText(result.text);
+  return {
+    text: result.text,
+    choices,
+    asksForPhotos: messageAsksForPhotos(result.text),
+    usage: result.usage,
+  };
+}
+
 export function ProjectsProvider({ children }) {
   const { user } = useAuth();
+  const { preferences, updatePreferences, recordUsage } = useAppState();
   const [initial] = useState(loadInitialState);
   const [projects, setProjects] = useState(initial.projects);
   const [globalMessages, setGlobalMessages] = useState(initial.globalMessages);
@@ -77,12 +92,35 @@ export function ProjectsProvider({ children }) {
     [commitProjects]
   );
 
-  async function sendGlobal() {
-    const text = draft.trim();
+  function remember(text, projectId) {
+    const learned = learnFromText(text);
+    if (!learned.approach && !learned.address && !learned.scope && !learned.note) return preferences;
+    const next = mergeMemory(
+      {
+        approach: preferences.approach,
+        address: preferences.address,
+        scope: preferences.scope,
+        notes: preferences.notes,
+      },
+      learned
+    );
+    updatePreferences(next);
+    if (projectId) {
+      updateProject(projectId, (project) => ({
+        ...project,
+        context: mergeMemory(project.context, learned),
+      }));
+    }
+    return { ...preferences, ...next };
+  }
+
+  async function sendGlobal(preset) {
+    const text = String(preset ?? draft).trim();
     if (!text || sending) return;
     const userMessage = { id: newId("m"), role: "fellow", text };
     const assistantId = newId("m");
     const history = [...globalMessages, userMessage];
+    const remembered = remember(text);
     setSending(true);
     setDraft("");
     setGlobalMessages((messages) => [
@@ -91,8 +129,8 @@ export function ProjectsProvider({ children }) {
       { id: assistantId, role: "master", text: "", streaming: true },
     ]);
     try {
-      const reply = await streamMasterReply({
-        system: globalMasterPrompt(),
+      const result = await streamMasterReply({
+        system: globalMasterPrompt(contextBlock({ preferences: remembered })),
         messages: toGatewayMessages(history),
         onText: (next) => {
           setGlobalMessages((messages) =>
@@ -102,12 +140,24 @@ export function ProjectsProvider({ children }) {
           );
         },
       });
+      const finished = finishReply(result);
+      recordUsage(finished.usage);
       setGlobalMessages((messages) =>
         messages.map((message) =>
-          message.id === assistantId ? { ...message, text: reply, streaming: false, error: false } : message
+          message.id === assistantId
+            ? {
+                ...message,
+                text: finished.text,
+                streaming: false,
+                error: false,
+                choices: finished.choices,
+                asksForPhotos: finished.asksForPhotos,
+              }
+            : message
         )
       );
     } catch (err) {
+      recordUsage(null);
       const message = consultantError(err);
       setGlobalMessages((messages) =>
         messages.map((item) =>
@@ -119,8 +169,8 @@ export function ProjectsProvider({ children }) {
     }
   }
 
-  async function sendProjectEdit(projectId) {
-    const text = editDraft.trim();
+  async function sendProjectEdit(projectId, preset) {
+    const text = String(preset ?? editDraft).trim();
     if (!text || sending || !projectId) return;
     const project = projects.find((item) => item.id === projectId);
     if (!project) return;
@@ -129,6 +179,11 @@ export function ProjectsProvider({ children }) {
     const history = [...(project.messages || []), userMessage];
     const parent = project.parentId ? projects.find((item) => item.id === project.parentId) || null : null;
     const children = childrenOf(projects, project.id);
+    const remembered = remember(text, projectId);
+    const projectForPrompt = {
+      ...project,
+      context: mergeMemory(project.context, learnFromText(text)),
+    };
     setSending(true);
     setEditDraft("");
     updateProject(projectId, (current) => ({
@@ -140,9 +195,13 @@ export function ProjectsProvider({ children }) {
       ],
     }));
     try {
-      const reply = await streamMasterReply({
+      const result = await streamMasterReply({
         projectId,
-        system: projectMasterPrompt(project, { parent, children }),
+        system: projectMasterPrompt(projectForPrompt, {
+          parent,
+          children,
+          extra: contextBlock({ preferences: remembered, project: projectForPrompt }),
+        }),
         messages: toGatewayMessages(history),
         onText: (next) => {
           updateProject(projectId, (current) => ({
@@ -153,14 +212,26 @@ export function ProjectsProvider({ children }) {
           }));
         },
       });
+      const finished = finishReply(result);
+      recordUsage(finished.usage);
       updateProject(projectId, (current) => {
         const messages = (current.messages || []).map((message) =>
-          message.id === assistantId ? { ...message, text: reply, streaming: false, error: false } : message
+          message.id === assistantId
+            ? {
+                ...message,
+                text: finished.text,
+                streaming: false,
+                error: false,
+                choices: finished.choices,
+                asksForPhotos: finished.asksForPhotos,
+              }
+            : message
         );
-        const patch = deriveProjectPatch(current, text, reply);
+        const patch = deriveProjectPatch(current, text, finished.text);
         return { ...current, ...patch, messages };
       });
     } catch (err) {
+      recordUsage(null);
       const message = consultantError(err);
       updateProject(projectId, (current) => ({
         ...current,
@@ -225,6 +296,43 @@ export function ProjectsProvider({ children }) {
     return { id, mode: "edit" };
   }
 
+  async function readPhotos(fileList) {
+    const files = [...(fileList || [])].filter((file) => file.type.startsWith("image/")).slice(0, 6);
+    const photos = [];
+    for (const file of files) {
+      const dataUrl = await compressImage(file);
+      photos.push({ id: newId("img"), name: file.name, dataUrl });
+    }
+    return photos;
+  }
+
+  async function addProjectPhotos(projectId, fileList) {
+    const photos = await readPhotos(fileList);
+    if (!photos.length || !projectId) return;
+    updateProject(projectId, (project) => ({
+      ...project,
+      photos: [...(project.photos || []), ...photos].slice(-6),
+    }));
+  }
+
+  function updateProjectContext(projectId, patch) {
+    updateProject(projectId, (project) => ({
+      ...project,
+      context: mergeMemory(project.context, patch),
+    }));
+    updatePreferences(mergeMemory(preferences, patch));
+  }
+
+  function saveOutreach(projectId, outreach) {
+    updateProject(projectId, { outreach });
+  }
+
+  async function addLoosePhotos(fileList) {
+    const photos = await readPhotos(fileList);
+    if (!photos.length) return;
+    updatePreferences({ photos: [...(preferences.photos || []), ...photos].slice(-6) });
+  }
+
   async function invite(projectId, expertise) {
     await inviteFellow({ projectId, expertise });
   }
@@ -249,6 +357,10 @@ export function ProjectsProvider({ children }) {
       updateProject,
       sendGlobal,
       sendProjectEdit,
+      addProjectPhotos,
+      updateProjectContext,
+      saveOutreach,
+      addLoosePhotos,
       handleCreateProject,
       handleSaveProject,
       handleAttachToProject,
@@ -267,6 +379,9 @@ export function ProjectsProvider({ children }) {
       livePanelOpen,
       updateProject,
       user,
+      preferences,
+      updatePreferences,
+      recordUsage,
     ]
   );
 

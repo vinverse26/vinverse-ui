@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import BidderPanel from "../../platform/BidderPanel.jsx";
 import ChatPanel from "../../platform/ChatPanel.jsx";
 import ProjectOverview from "../../platform/ProjectOverview.jsx";
 import { ancestorProjects, childrenOf } from "../../platform/projectModel.js";
@@ -18,6 +19,9 @@ export default function ProjectPage() {
     sendProjectEdit,
     handleSaveProject,
     handleCreateProject,
+    addProjectPhotos,
+    updateProjectContext,
+    saveOutreach,
     livePanelOpen,
     setLivePanelOpen,
     invite,
@@ -59,9 +63,10 @@ export default function ProjectPage() {
       messages={project.messages || []}
       draft={editDraft}
       setDraft={setEditDraft}
-      onSend={() => sendProjectEdit(project.id)}
+      onSend={(text) => sendProjectEdit(project.id, text)}
       sending={sending}
       compact={mode !== "edit"}
+      onUploadPhotos={(files) => addProjectPhotos(project.id, files)}
     />
   );
 
@@ -145,6 +150,18 @@ export default function ProjectPage() {
             setSubName={setSubName}
             onCreateSub={onCreateSub}
             onOpen={(id) => navigate(`/platform/projects/${id}`)}
+          />
+          <section className="card saved-context">
+            <h3>Saved context</h3>
+            <p>Approach: {project.context?.approach || "not set"}</p>
+            <p>Address: {project.context?.address || "not set"}</p>
+            <p>Scope: {project.context?.scope || "not set"}</p>
+          </section>
+          <BidderPanel
+            project={project}
+            onChangeContext={(patch) => updateProjectContext(project.id, patch)}
+            onUploadPhotos={(files) => addProjectPhotos(project.id, files)}
+            onSaveOutreach={(outreach) => saveOutreach(project.id, outreach)}
           />
           <section className="project-chat-section">
             <h3>Master consultant</h3>

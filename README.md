@@ -10,7 +10,21 @@ npm run dev
 
 Open the URL Vite prints. Use **http://localhost:5173** — Google sign-in is set up for that origin, not `http://127.0.0.1:5173`. Click **Products → Collective Intelligence Platform → Login → Continue with Google**. The UI now completes sign-in through a placeholder API and opens `/platform`.
 
-The Master Consultant calls the LLM gateway (`POST /v1/messages`) at `VITE_LLM_BASE` (default `http://127.0.0.1:8002`) and streams the reply. Projects and both chats are stored in this browser's localStorage (`vinverse.platform.v1`). The gateway has to allow the site origin (CORS) before the browser can read that stream. No API key belongs in this repo.
+The Master Consultant calls the LLM gateway (`POST /v1/messages`) at `VITE_LLM_BASE` (default `http://127.0.0.1:8002`) and streams the reply. Projects, chats, token usage, and saved preferences are stored in this browser's localStorage (`vinverse.platform.v1`). Theme is `vinverse.theme` (`dark` or `light`). The gateway has to allow the site origin (CORS) before the browser can read that stream. No API key belongs in this repo.
+
+### Choice buttons
+
+The UI reads structured options from the final gateway message when present:
+
+```json
+{ "vinverse": { "choices": [{ "label": "DIY", "value": "DIY" }, { "label": "Hire", "value": "Hire a contractor" }] } }
+```
+
+`vinverse.options`, top-level `choices` / `options`, a content block `{ "type": "choices", "choices": [...] }`, and an SSE event `vinverse.choices` use the same array. A string entry is both the label and the sent message. If none of those fields are present, a short closing bullet list or a “do you want A or B?” question becomes the buttons. Clicking a button sends that option as the next user message.
+
+### Usage
+
+The footer adds `vinverse.usage_total` when the gateway sends it, otherwise `usage`. Missing usage stays “not reported” and is not estimated. Cost uses the published Claude Haiku 5.5 list price for `claude-haiku-5-5`.
 
 ## Google authentication — what is already built
 

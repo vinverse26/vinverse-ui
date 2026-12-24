@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
+import SettingsButton from "./SettingsButton.jsx";
 
 const links = [
   { to: "/", label: "Home" },
@@ -35,6 +36,7 @@ export default function Nav() {
               {l.label}
             </NavLink>
           ))}
+          <SettingsButton />
         </nav>
       </div>
     </header>

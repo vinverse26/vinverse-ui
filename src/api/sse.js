@@ -103,7 +103,7 @@ export function formatGatewayDetail(data) {
 }
 
 export function initialStreamState() {
-  return { text: "", error: null, sawDelta: false, done: false };
+  return { text: "", error: null, sawDelta: false, done: false, choices: [], usage: null, message: null };
 }
 
 /**
@@ -134,9 +134,18 @@ export function applyStreamEvent(state, { event, data }) {
     return { ...state, text: data.snapshot };
   }
 
+  if (event === "vinverse.choices" || event === "vinverse.options") {
+    return { ...state, choices: data };
+  }
+
   if (event === "vinverse.message") {
     const finalText = textFromMessage(data);
-    return { ...state, text: finalText || state.text, done: true };
+    return {
+      ...state,
+      text: finalText || state.text,
+      done: true,
+      message: data,
+    };
   }
 
   return state;

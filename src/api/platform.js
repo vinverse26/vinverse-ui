@@ -9,11 +9,12 @@ import { globalMasterPrompt } from "../platform/projectModel.js";
  */
 export async function sendMasterMessage({ projectId, message, history, system }) {
   const messages = toGatewayMessages([...(history || []), { role: "fellow", text: message }]);
-  return streamMasterReply({
+  const result = await streamMasterReply({
     projectId,
     system: system || globalMasterPrompt(),
     messages,
   });
+  return result.text;
 }
 
 export function createProject(payload = {}) {

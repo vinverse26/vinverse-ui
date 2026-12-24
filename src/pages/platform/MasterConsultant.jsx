@@ -13,6 +13,7 @@ export default function MasterConsultant() {
     setDraft,
     sending,
     sendGlobal,
+    addLoosePhotos,
     attachOpen,
     setAttachOpen,
     attachTarget,
@@ -111,6 +112,7 @@ export default function MasterConsultant() {
         setDraft={setDraft}
         onSend={sendGlobal}
         sending={sending}
+        onUploadPhotos={addLoosePhotos}
       />
     </div>
   );

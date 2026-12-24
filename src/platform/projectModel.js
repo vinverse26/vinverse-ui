@@ -278,6 +278,8 @@ export function normalizeMessage(message, index = 0) {
     text,
     error: Boolean(message?.error),
     streaming: false,
+    choices: Array.isArray(message?.choices) ? message.choices : [],
+    asksForPhotos: Boolean(message?.asksForPhotos),
   };
 }
 
@@ -302,6 +304,14 @@ export function normalizeProject(project = {}) {
     stakeholders: project.stakeholders || base.stakeholders,
     sections: project.sections || base.sections,
     messages: messages.length ? messages : makeOpenerMessages().map(normalizeMessage),
+    context: {
+      approach: project.context?.approach || "",
+      address: project.context?.address || "",
+      scope: project.context?.scope || "",
+      notes: Array.isArray(project.context?.notes) ? project.context.notes : [],
+    },
+    photos: Array.isArray(project.photos) ? project.photos : [],
+    outreach: project.outreach || null,
   };
 }
 
@@ -365,18 +375,22 @@ export function projectLabel(project, projects) {
   return [...ancestorProjects(project, projects), project].map((item) => item.title).join(" / ");
 }
 
-export function globalMasterPrompt() {
+export function globalMasterPrompt(extra = "") {
   return [
     "You are the Master Consultant inside Vinverse, a Collective Intelligence platform for Intelligence Fellows.",
-    "Help one person think a problem through. Listen first, then ask one or two sharp clarifying questions.",
-    "Stay concrete. Write concise markdown: short paragraphs, and lists when they help.",
+    "Be terse. Short sentences. No preamble. One question at a time.",
+    "When you ask the user to pick among a few options, end with a markdown bullet list of 2 to 5 short options.",
+    "When you need a photo of a specific part of the house, ask for that photo in one sentence.",
     `The user already sees this greeting from you, so do not repeat it: "${OPENER}"`,
-  ].join("\n");
+    extra,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
-export function projectMasterPrompt(project, { parent, children } = {}) {
+export function projectMasterPrompt(project, { parent, children, extra = "" } = {}) {
   const lines = [
-    globalMasterPrompt(),
+    globalMasterPrompt(extra),
     "",
     "This conversation is scoped to a single project. Talk about this project, its parent, and its sub-projects.",
     "The context below is what the workspace currently shows. Do not invent a different title, status, or sub-project list.",
