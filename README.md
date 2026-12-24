@@ -14,17 +14,23 @@ The Master Consultant calls the LLM gateway (`POST /v1/messages`) at `VITE_LLM_B
 
 ### Choice buttons
 
-The UI reads structured options from the final gateway message when present:
+The UI reads `vinverse.options` from the final message and from the SSE event `vinverse.options`:
 
 ```json
-{ "vinverse": { "choices": [{ "label": "DIY", "value": "DIY" }, { "label": "Hire", "value": "Hire a contractor" }] } }
+{ "options": [{ "id": "hire", "label": "Hire someone" }] }
 ```
 
-`vinverse.options`, top-level `choices` / `options`, a content block `{ "type": "choices", "choices": [...] }`, and an SSE event `vinverse.choices` use the same array. A string entry is both the label and the sent message. If none of those fields are present, a short closing bullet list or a “do you want A or B?” question becomes the buttons. Clicking a button sends that option as the next user message.
+`id` values `search_bidders`, `outreach_all`, `outreach_5`, and `outreach_10` open the bidder flow. Other ids send `label` as the next user message. A short list in the reply is only a fallback when the gateway sends no options.
+
+Chat requests also send `vinverse.project_context` with `summary`, `delivery` (`diy` or `hire`), `address`, `scope` (`entire` or `partial`), `service`, and `pictures`. Those facts stay on that project. The global chat does not reuse them.
 
 ### Usage
 
-The footer adds `vinverse.usage_total` when the gateway sends it, otherwise `usage`. Missing usage stays “not reported” and is not estimated. Cost uses the published Claude Haiku 5.5 list price for `claude-haiku-5-5`.
+The footer reads `vinverse.usage` (`input_tokens`, `output_tokens`, `model`, `cost_usd`, `source`), including a triage reply of 0 tokens. It does not invent a price when `cost_usd` is null.
+
+### Bidders
+
+Find local companies calls `POST /v1/projects/{id}/bidders/search`. New project ids look like `VV-1042`. When `PROVIDER_SEARCH_URL` is unset, the panel shows that reason and does not list directories or national brands. Contact all / 5 / 10 calls `POST /v1/projects/{id}/bidders/outreach` and shows the held drafts. `sent` stays 0.
 
 ## Google authentication — what is already built
 

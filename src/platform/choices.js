@@ -4,21 +4,18 @@
  * Preferred: the gateway includes options on the final message (the
  * `vinverse.message` SSE event, or the JSON body when not streaming).
  *
- *   vinverse.choices: Array<string | { label: string, value?: string }>
+ *   vinverse.options: [{ "id": "hire", "label": "Hire someone" }]
  *
- * The same array is also accepted as:
- *   - vinverse.options
- *   - top-level choices or options
- *   - a content block { type: "choices" | "vinverse_choices", choices | options }
- *   - an SSE event named vinverse.choices or vinverse.options
+ * The same array is also accepted as vinverse.choices, top-level options or
+ * choices, a content block { type: "choices" | "options", choices | options },
+ * and SSE events named vinverse.options or vinverse.choices.
  *
- * `label` is what the button shows. `value` is the user message sent on click.
- * A string entry uses that string for both. At most 6 options are shown.
+ * `label` is the button. `value` is the user message on click (the label when
+ * value is omitted). `id` drives a bidder action when it is search_bidders,
+ * outreach_all, outreach_5, or outreach_10. One structured option is enough.
  *
- * The current gateway does not emit this field. Until it does, a reply that
- * asks the user to pick and ends in a short list (2–6 items, each under 80
- * characters) or a short "A or B" question is turned into the same buttons.
- * Structured options win when both are present.
+ * If the gateway sends no options, a short closing list or a “do you want A or
+ * B?” question becomes buttons. Structured options win when both are present.
  */
 
 const MAX_OPTIONS = 6;
@@ -34,7 +31,7 @@ export function normalizeChoices(input) {
     choices.push(choice);
     if (choices.length >= MAX_OPTIONS) break;
   }
-  return choices.length >= 2 ? choices : [];
+  return choices;
 }
 
 export function choicesFromPayload(payload) {
@@ -73,7 +70,8 @@ function normalizeChoice(item) {
   const label = cleanLabel(item.label ?? item.text ?? item.name ?? item.value ?? "");
   if (!label) return null;
   const value = cleanLabel(item.value ?? item.label ?? item.text ?? item.name ?? "") || label;
-  return { label, value };
+  const id = item.id ? String(item.id) : "";
+  return { id, label, value };
 }
 
 function cleanLabel(value) {
@@ -87,6 +85,15 @@ function cleanLabel(value) {
 }
 
 const PICK_CUE = /\b(choose|pick|select|which|would you (?:rather|prefer)|do you want|or)\b/i;
+
+/** Bidder actions the gateway names on an option id. Other ids are chat replies. */
+export function bidderAction(choice) {
+  const id = choice?.id || "";
+  if (id === "search_bidders") return { type: "search" };
+  const outreach = /^outreach_(all|5|10)$/.exec(id);
+  if (outreach) return { type: "outreach", count: outreach[1] };
+  return null;
+}
 
 /**
  * Fallback when the gateway did not send structured choices.

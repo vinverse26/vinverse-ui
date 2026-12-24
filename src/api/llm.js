@@ -62,14 +62,15 @@ function anthropicRole(role) {
  * onText is called with the full reply so far, once per text delta.
  * MCP tools stay off: the deployed gateway can run tools such as deploy_app.
  */
-export async function streamMasterReply({ messages, system, projectId, onText }) {
+export async function streamMasterReply({ messages, system, projectId, projectContext, onText }) {
   const turns = messages || [];
   if (!turns.length) {
     throw new LlmError("Nothing to send to the Master Consultant.");
   }
 
-  const vinverse = { use_mcp_tools: false };
+  const vinverse = { use_mcp_tools: false, consultant: true };
   if (projectId) vinverse.project_id = projectId;
+  if (projectContext && Object.keys(projectContext).length) vinverse.project_context = projectContext;
 
   const body = {
     model: LLM_MODEL,
@@ -159,17 +160,60 @@ export async function streamMasterReply({ messages, system, projectId, onText })
   await drain();
   if (!state.text.trim()) throw new LlmError("The gateway returned an empty reply.");
   onText?.(state.text);
-  return replyResult(state.text, state.message, state.choices);
+  return replyResult(state.text, state.message, state.choices, state.usage);
 }
 
-function replyResult(text, message, streamedChoices) {
+function replyResult(text, message, streamedChoices, streamedUsage) {
   const structured = choicesFromPayload(message);
   const fromEvent = normalizeChoices(streamedChoices);
   return {
     text,
     choices: structured.length ? structured : fromEvent,
-    usage: usageFromGatewayMessage(message),
+    usage: usageFromGatewayMessage(message) || usageFromGatewayMessage(streamedUsage),
   };
+}
+
+export function isGatewayProjectId(id) {
+  return /^\[?VV-\d+\]?$/i.test(String(id || "").trim());
+}
+
+export async function searchBidders({ projectId, service, address, limit = 10 }) {
+  return gatewayJson(`/v1/projects/${encodeURIComponent(projectId)}/bidders/search`, {
+    method: "POST",
+    body: { service, address, limit },
+  });
+}
+
+export async function holdOutreach({ projectId, count, service, address, details, pictures }) {
+  return gatewayJson(`/v1/projects/${encodeURIComponent(projectId)}/bidders/outreach`, {
+    method: "POST",
+    body: {
+      count,
+      service,
+      address: address || null,
+      details: details || "",
+      pictures: pictures || [],
+    },
+  });
+}
+
+async function gatewayJson(path, { method, body }) {
+  const base = llmBaseUrl();
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new LlmError(`Could not reach the LLM gateway at ${base}.`);
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new LlmError(formatGatewayDetail(payload) || `Gateway error ${response.status}`, { status: response.status });
+  }
+  return payload;
 }
 
 async function readHttpError(response) {

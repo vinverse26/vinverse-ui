@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { inviteFellow } from "../api/platform.js";
-import { streamMasterReply, toGatewayMessages } from "../api/llm.js";
+import { holdOutreach, isGatewayProjectId, searchBidders, streamMasterReply, toGatewayMessages } from "../api/llm.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import {
   childrenOf,
@@ -9,6 +9,7 @@ import {
   globalMasterPrompt,
   makeOpenerMessages,
   newId,
+  newProjectId,
   normalizeMessage,
   normalizeProject,
   projectMasterPrompt,
@@ -17,8 +18,14 @@ import {
 } from "./projectModel.js";
 import { useAppState } from "./AppState.jsx";
 import { compressImage } from "./photos.js";
-import { choicesFromText } from "./choices.js";
-import { contextBlock, mergeMemory, learnFromText, messageAsksForPhotos } from "./contextMemory.js";
+import { bidderAction, choicesFromText } from "./choices.js";
+import {
+  contextBlock,
+  gatewayProjectContext,
+  learnProjectFacts,
+  mergeProjectContext,
+  messageAsksForPhotos,
+} from "./contextMemory.js";
 import { loadPlatformState, savePlatformState } from "./storage.js";
 
 const ProjectsContext = createContext(null);
@@ -92,35 +99,70 @@ export function ProjectsProvider({ children }) {
     [commitProjects]
   );
 
-  function remember(text, projectId) {
-    const learned = learnFromText(text);
-    if (!learned.approach && !learned.address && !learned.scope && !learned.note) return preferences;
-    const next = mergeMemory(
-      {
-        approach: preferences.approach,
-        address: preferences.address,
-        scope: preferences.scope,
-        notes: preferences.notes,
-      },
-      learned
-    );
-    updatePreferences(next);
-    if (projectId) {
-      updateProject(projectId, (project) => ({
-        ...project,
-        context: mergeMemory(project.context, learned),
-      }));
-    }
-    return { ...preferences, ...next };
+  function picturePayload(photo) {
+    const match = /^data:([^;]+);base64,(.+)$/.exec(photo?.dataUrl || "");
+    if (!match) return null;
+    return { filename: photo.name || "picture.jpg", media_type: match[1], content_base64: match[2] };
   }
 
-  async function sendGlobal(preset) {
+  function projectAfterFacts(project, text) {
+    return { ...project, context: mergeProjectContext(project.context, learnProjectFacts(text)) };
+  }
+
+  async function runBidderAction(project, action) {
+    if (!isGatewayProjectId(project.id)) {
+      const reason = `Bidder search needs a project id like VV-1042. This project is ${project.id}.`;
+      updateProject(project.id, { biddersResult: { available: false, reason, providers: [] } });
+      return;
+    }
+    const facts = gatewayProjectContext(project) || {};
+    try {
+      if (action.type === "search") {
+        if (!facts.service || !facts.address) {
+          updateProject(project.id, {
+            biddersResult: {
+              available: false,
+              reason: "Search needs the kind of work and the property address on this project.",
+              providers: [],
+            },
+          });
+          return;
+        }
+        const result = await searchBidders({
+          projectId: project.id,
+          service: facts.service,
+          address: facts.address,
+        });
+        updateProject(project.id, { biddersResult: result });
+        return;
+      }
+      const pictures = (project.photos || []).map(picturePayload).filter(Boolean);
+      const result = await holdOutreach({
+        projectId: project.id,
+        count: action.count,
+        service: facts.service || "the work",
+        address: facts.address || null,
+        details: facts.summary || project.objective || "",
+        pictures,
+      });
+      updateProject(project.id, { outreachResult: result });
+    } catch (err) {
+      const reason = err?.message || "The gateway could not complete that bidder step.";
+      if (action.type === "search") {
+        updateProject(project.id, { biddersResult: { available: false, reason, providers: [] } });
+      } else {
+        updateProject(project.id, { outreachResult: { status: "unsent", sent: 0, reason, drafts: [] } });
+      }
+    }
+  }
+
+  async function sendGlobal(preset, choice) {
     const text = String(preset ?? draft).trim();
     if (!text || sending) return;
     const userMessage = { id: newId("m"), role: "fellow", text };
     const assistantId = newId("m");
     const history = [...globalMessages, userMessage];
-    const remembered = remember(text);
+    const action = bidderAction(choice);
     setSending(true);
     setDraft("");
     setGlobalMessages((messages) => [
@@ -130,7 +172,9 @@ export function ProjectsProvider({ children }) {
     ]);
     try {
       const result = await streamMasterReply({
-        system: globalMasterPrompt(contextBlock({ preferences: remembered })),
+        system: globalMasterPrompt(
+          "Conversation style: terse. This global chat has no project facts. Do not reuse an address or a DIY-versus-hire choice from a project."
+        ),
         messages: toGatewayMessages(history),
         onText: (next) => {
           setGlobalMessages((messages) =>
@@ -142,6 +186,16 @@ export function ProjectsProvider({ children }) {
       });
       const finished = finishReply(result);
       recordUsage(finished.usage);
+      if (action) {
+        setGlobalMessages((messages) => [
+          ...messages,
+          {
+            id: newId("m"),
+            role: "master",
+            text: "Find local companies and outreach run on a project. Open the project, then use that choice there. Nothing was contacted.",
+          },
+        ]);
+      }
       setGlobalMessages((messages) =>
         messages.map((message) =>
           message.id === assistantId
@@ -169,7 +223,7 @@ export function ProjectsProvider({ children }) {
     }
   }
 
-  async function sendProjectEdit(projectId, preset) {
+  async function sendProjectEdit(projectId, preset, choice) {
     const text = String(preset ?? editDraft).trim();
     if (!text || sending || !projectId) return;
     const project = projects.find((item) => item.id === projectId);
@@ -179,15 +233,14 @@ export function ProjectsProvider({ children }) {
     const history = [...(project.messages || []), userMessage];
     const parent = project.parentId ? projects.find((item) => item.id === project.parentId) || null : null;
     const children = childrenOf(projects, project.id);
-    const remembered = remember(text, projectId);
-    const projectForPrompt = {
-      ...project,
-      context: mergeMemory(project.context, learnFromText(text)),
-    };
+    const projectForPrompt = projectAfterFacts(project, text);
+    const action = bidderAction(choice);
+    if (action) await runBidderAction(projectForPrompt, action);
     setSending(true);
     setEditDraft("");
     updateProject(projectId, (current) => ({
       ...current,
+      context: projectForPrompt.context,
       messages: [
         ...(current.messages || []),
         userMessage,
@@ -200,8 +253,9 @@ export function ProjectsProvider({ children }) {
         system: projectMasterPrompt(projectForPrompt, {
           parent,
           children,
-          extra: contextBlock({ preferences: remembered, project: projectForPrompt }),
+          extra: contextBlock({ project: projectForPrompt }),
         }),
+        projectContext: gatewayProjectContext(projectForPrompt),
         messages: toGatewayMessages(history),
         onText: (next) => {
           updateProject(projectId, (current) => ({
@@ -248,7 +302,7 @@ export function ProjectsProvider({ children }) {
     const name = title.trim();
     const full = normalizeProject({
       ...emptyDetails(),
-      id: newId("p"),
+      id: newProjectId(),
       title: name || "New project",
       objective: "Define the problem with the master consultant.",
       status: "Draft",
@@ -318,9 +372,20 @@ export function ProjectsProvider({ children }) {
   function updateProjectContext(projectId, patch) {
     updateProject(projectId, (project) => ({
       ...project,
-      context: mergeMemory(project.context, patch),
+      context: mergeProjectContext(project.context, patch),
     }));
-    updatePreferences(mergeMemory(preferences, patch));
+  }
+
+  async function searchProjectBidders(projectId) {
+    const project = projects.find((item) => item.id === projectId);
+    if (!project) return;
+    await runBidderAction(project, { type: "search" });
+  }
+
+  async function outreachProject(projectId, count) {
+    const project = projects.find((item) => item.id === projectId);
+    if (!project) return;
+    await runBidderAction(project, { type: "outreach", count });
   }
 
   function saveOutreach(projectId, outreach) {
@@ -359,6 +424,8 @@ export function ProjectsProvider({ children }) {
       sendProjectEdit,
       addProjectPhotos,
       updateProjectContext,
+      searchProjectBidders,
+      outreachProject,
       saveOutreach,
       addLoosePhotos,
       handleCreateProject,

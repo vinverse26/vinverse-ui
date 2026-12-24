@@ -1,113 +1,66 @@
-import { useMemo, useState } from "react";
-import { buildOutreachDrafts, findProviders } from "./outreach.js";
-
-export default function BidderPanel({ project, onChangeContext, onUploadPhotos, onSaveOutreach }) {
-  const [trade, setTrade] = useState("");
-  const [found, setFound] = useState(null);
-  const [selectedPhotos, setSelectedPhotos] = useState([]);
+export default function BidderPanel({ project, onSearch, onOutreach, onUploadPhotos, onChangeContext }) {
+  const result = project.biddersResult;
+  const outreach = project.outreachResult;
+  const providers = result?.providers || [];
   const photos = project.photos || [];
-  const outreach = project.outreach;
-
-  const preview = useMemo(
-    () =>
-      findProviders({
-        address: project.context?.address || "",
-        scope: project.context?.scope || project.objective || "",
-        title: project.title,
-        trade,
-      }),
-    [project, trade]
-  );
-
-  function onFind(event) {
-    event.preventDefault();
-    setFound(preview);
-  }
-
-  function togglePhoto(id) {
-    setSelectedPhotos((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    );
-  }
-
-  function confirm(count) {
-    if (!found) return;
-    const names = photos.filter((photo) => selectedPhotos.includes(photo.id)).map((photo) => photo.name);
-    const drafts = buildOutreachDrafts({
-      project,
-      providers: found.providers,
-      count,
-      photoNames: names,
-    });
-    onSaveOutreach({
-      status: "unsent-draft",
-      count,
-      createdAt: new Date().toISOString(),
-      drafts,
-      note: "Dry run. No email was sent.",
-    });
-  }
-
-  const providers = found?.providers || [];
-  const contactable = providers.filter((provider) => provider.contactable).length;
 
   return (
     <section className="bidders card">
       <h3>Bidders</h3>
       <p className="muted-line">
-        Find providers for this area, then confirm before anyone is contacted. Confirming writes an unsent draft only.
+        Search asks the gateway for companies that serve this address. Nothing is contacted until you choose Contact all, 5, or 10, and that only prepares an unsent draft.
       </p>
-      <div className="settings-field">
-        <label>
-          Address used for the search
-          <input
-            value={project.context?.address || ""}
-            onChange={(event) => onChangeContext({ address: event.target.value })}
-            placeholder="Street, city"
-          />
-        </label>
-      </div>
-      <form className="subproject-create" onSubmit={onFind}>
+      <label className="settings-field">
+        Address on this project
         <input
-          value={trade}
-          onChange={(event) => setTrade(event.target.value)}
-          placeholder={preview.trade ? `Trade (${preview.trade})` : "Trade, such as plumber"}
-          aria-label="Trade"
+          value={project.context?.address || ""}
+          onChange={(event) => onChangeContext({ address: event.target.value })}
+          placeholder="Street, city"
         />
-        <button className="btn" type="submit">
-          Find providers
-        </button>
-      </form>
-      {found ? (
-        <ul className="provider-list">
-          {providers.map((provider) => (
-            <li key={provider.id}>
-              <div>
-                <a href={provider.url} target="_blank" rel="noreferrer">
-                  {provider.name}
-                </a>
-                <p>{provider.detail}</p>
-              </div>
-              <span className="chip">{provider.contactable ? "Can draft" : "Directory"}</span>
-            </li>
-          ))}
-        </ul>
+      </label>
+      <label className="settings-field">
+        Work
+        <input
+          value={project.context?.service || ""}
+          onChange={(event) => onChangeContext({ service: event.target.value })}
+          placeholder="gutter installation"
+        />
+      </label>
+      <button className="btn" type="button" onClick={onSearch}>
+        Find local companies
+      </button>
+      {result ? (
+        result.available === false ? (
+          <p className="bidder-gap">{result.reason || "Provider search is not configured."}</p>
+        ) : providers.length ? (
+          <ul className="provider-list">
+            {providers.map((provider) => (
+              <li key={`${provider.name}-${provider.url}`}>
+                <div>
+                  <a href={provider.url} target="_blank" rel="noreferrer">
+                    {provider.name}
+                  </a>
+                  <p>
+                    {[provider.area, provider.phone, provider.summary].filter(Boolean).join(" · ") || provider.url}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted-line">Search returned no providers.</p>
+        )
       ) : (
-        <p className="muted-line">No search yet. Providers are not contacted by opening this page.</p>
+        <p className="muted-line">No search yet.</p>
       )}
       <div className="photo-picker">
         <p>Pictures to include</p>
         {photos.length ? (
           photos.map((photo) => (
-            <label key={photo.id} className="photo-option">
-              <input
-                type="checkbox"
-                checked={selectedPhotos.includes(photo.id)}
-                onChange={() => togglePhoto(photo.id)}
-              />
+            <figure key={photo.id} className="photo-option">
               <img src={photo.dataUrl} alt="" />
-              <span>{photo.name}</span>
-            </label>
+              <figcaption>{photo.name}</figcaption>
+            </figure>
           ))
         ) : (
           <p className="muted-line">No project pictures yet.</p>
@@ -126,26 +79,28 @@ export default function BidderPanel({ project, onChangeContext, onUploadPhotos, 
         </label>
       </div>
       <div className="chip-row">
-        <button className="btn" type="button" disabled={!contactable} onClick={() => confirm("all")}>
+        <button className="btn" type="button" disabled={!providers.length} onClick={() => onOutreach("all")}>
           Contact all
         </button>
-        <button className="btn ghost" type="button" disabled={!contactable} onClick={() => confirm(5)}>
+        <button className="btn ghost" type="button" disabled={!providers.length} onClick={() => onOutreach("5")}>
           Contact 5
         </button>
-        <button className="btn ghost" type="button" disabled={!contactable} onClick={() => confirm(10)}>
+        <button className="btn ghost" type="button" disabled={!providers.length} onClick={() => onOutreach("10")}>
           Contact 10
         </button>
       </div>
-      {found && !contactable ? (
-        <p className="muted-line">Directories are listed for the area. No contactable provider matched this trade.</p>
-      ) : null}
-      {outreach?.drafts?.length ? (
+      {outreach ? (
         <div className="draft-list">
-          <p className="draft-banner">Unsent drafts. Nothing was emailed.</p>
-          {outreach.drafts.map((draft) => (
-            <article key={draft.id} className="draft-card">
+          <p className="draft-banner">
+            {outreach.reason || "Unsent drafts."} Sent: {outreach.sent ?? 0}.
+          </p>
+          {(outreach.drafts || []).map((draft, index) => (
+            <article key={`${draft.provider_name}-${index}`} className="draft-card">
               <p>
-                <strong>To:</strong> {draft.toName} · {draft.status}
+                <strong>To:</strong> {draft.provider_name || "Provider"} · {draft.status || "held"}
+              </p>
+              <p>
+                <strong>Addressed:</strong> {draft.to}
               </p>
               <p>
                 <strong>Subject:</strong> {draft.subject}

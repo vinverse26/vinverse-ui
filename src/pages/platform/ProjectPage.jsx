@@ -21,7 +21,8 @@ export default function ProjectPage() {
     handleCreateProject,
     addProjectPhotos,
     updateProjectContext,
-    saveOutreach,
+    searchProjectBidders,
+    outreachProject,
     livePanelOpen,
     setLivePanelOpen,
     invite,
@@ -153,15 +154,17 @@ export default function ProjectPage() {
           />
           <section className="card saved-context">
             <h3>Saved context</h3>
-            <p>Approach: {project.context?.approach || "not set"}</p>
+            <p>Delivery: {project.context?.delivery || "not set"}</p>
             <p>Address: {project.context?.address || "not set"}</p>
             <p>Scope: {project.context?.scope || "not set"}</p>
+            <p>Work: {project.context?.service || "not set"}</p>
           </section>
           <BidderPanel
             project={project}
             onChangeContext={(patch) => updateProjectContext(project.id, patch)}
             onUploadPhotos={(files) => addProjectPhotos(project.id, files)}
-            onSaveOutreach={(outreach) => saveOutreach(project.id, outreach)}
+            onSearch={() => searchProjectBidders(project.id)}
+            onOutreach={(count) => outreachProject(project.id, count)}
           />
           <section className="project-chat-section">
             <h3>Master consultant</h3>

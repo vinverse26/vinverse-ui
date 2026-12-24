@@ -264,6 +264,11 @@ export function newId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Bidder routes accept VV-1042. New projects use that shape. */
+export function newProjectId() {
+  return `VV-${Date.now()}`;
+}
+
 export function normalizeMessage(message, index = 0) {
   const role = message?.role === "assistant" || message?.role === "master" ? "master" : "fellow";
   const text =
@@ -305,9 +310,18 @@ export function normalizeProject(project = {}) {
     sections: project.sections || base.sections,
     messages: messages.length ? messages : makeOpenerMessages().map(normalizeMessage),
     context: {
-      approach: project.context?.approach || "",
+      summary: project.context?.summary || "",
+      delivery:
+        project.context?.delivery === "diy" || project.context?.delivery === "hire"
+          ? project.context.delivery
+          : project.context?.approach === "DIY"
+            ? "diy"
+            : project.context?.approach === "Hire"
+              ? "hire"
+              : "",
       address: project.context?.address || "",
-      scope: project.context?.scope || "",
+      scope: project.context?.scope === "entire" || project.context?.scope === "partial" ? project.context.scope : "",
+      service: project.context?.service || "",
       notes: Array.isArray(project.context?.notes) ? project.context.notes : [],
     },
     photos: Array.isArray(project.photos) ? project.photos : [],

@@ -7,7 +7,7 @@ export default function UsageBar() {
   const tokens = reported
     ? `${formatTokenCount(usage.inputTokens)} in · ${formatTokenCount(usage.outputTokens)} out`
     : "not reported";
-  const cost = reported ? formatUsd(usage.costUsd) : "not reported";
+  const cost = usage.pricedRequests > 0 ? formatUsd(usage.costUsd) : "not reported";
   const missed = usage.unreportedRequests
     ? ` · ${usage.unreportedRequests} request${usage.unreportedRequests === 1 ? "" : "s"} did not report usage`
     : "";
@@ -19,8 +19,8 @@ export default function UsageBar() {
         {missed}
       </p>
       <p className="usage-basis">
-        {USAGE_MODEL}
-        {reported ? ` · ${usage.basis}` : " · cost is not estimated until the gateway reports tokens"}
+        {usage.model || USAGE_MODEL}
+        {reported ? ` · ${usage.basis}` : " · waiting for vinverse.usage from the gateway"}
       </p>
     </footer>
   );

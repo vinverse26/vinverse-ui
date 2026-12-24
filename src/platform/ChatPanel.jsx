@@ -49,7 +49,7 @@ export default function ChatPanel({
                       type="button"
                       className="choice-btn"
                       disabled={sending}
-                      onClick={() => onSend(choice.value)}
+                      onClick={() => onSend(choice.value, choice)}
                     >
                       {choice.label}
                     </button>

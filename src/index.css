@@ -1682,7 +1682,7 @@ a.service-tab {
 
 .project-edit-body .chat {
   min-height: 0;
-  height: calc(100vh - 19rem);
+  height: calc(100vh - 22rem);
 }
 
 .live-details {
@@ -1937,6 +1937,12 @@ a.service-tab {
   height: 3.2rem;
   object-fit: cover;
   border: 1px solid var(--line);
+}
+
+.bidder-gap {
+  border: 1px solid var(--line);
+  padding: 0.7rem 0.8rem;
+  color: var(--ink);
 }
 
 .draft-banner {

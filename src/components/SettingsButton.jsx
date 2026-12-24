@@ -2,12 +2,8 @@ import { useState } from "react";
 import { useAppState } from "../platform/AppState.jsx";
 
 export default function SettingsButton() {
-  const { theme, setTheme, preferences, updatePreferences } = useAppState();
+  const { theme, setTheme } = useAppState();
   const [open, setOpen] = useState(false);
-
-  function onField(key, value) {
-    updatePreferences({ [key]: value });
-  }
 
   return (
     <>
@@ -49,31 +45,9 @@ export default function SettingsButton() {
                 Light
               </label>
             </fieldset>
-            <p className="muted-line">The Master Consultant stays terse and keeps these preferences.</p>
-            <label className="settings-field">
-              Approach
-              <input
-                value={preferences.approach}
-                onChange={(event) => onField("approach", event.target.value)}
-                placeholder="DIY or Hire"
-              />
-            </label>
-            <label className="settings-field">
-              Address
-              <input
-                value={preferences.address}
-                onChange={(event) => onField("address", event.target.value)}
-                placeholder="Street, city"
-              />
-            </label>
-            <label className="settings-field">
-              Scope
-              <input
-                value={preferences.scope}
-                onChange={(event) => onField("scope", event.target.value)}
-                placeholder="What the work includes"
-              />
-            </label>
+            <p className="muted-line">
+              The consultant stays terse. DIY or hire, the address, and the scope stay on the project where you said them.
+            </p>
           </div>
         </div>
       ) : null}

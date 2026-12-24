@@ -134,6 +134,10 @@ export function applyStreamEvent(state, { event, data }) {
     return { ...state, text: data.snapshot };
   }
 
+  if (event === "vinverse.usage") {
+    return { ...state, usage: data };
+  }
+
   if (event === "vinverse.choices" || event === "vinverse.options") {
     return { ...state, choices: data };
   }
